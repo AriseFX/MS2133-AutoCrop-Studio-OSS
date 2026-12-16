@@ -1,0 +1,77 @@
+name: Build Windows x64
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Check source tree
+        shell: pwsh
+        run: python tools/check_public_tree.py
+
+      - name: Test Python CLI self-test
+        shell: pwsh
+        run: |
+          python tools/ms2133_lab.py selftest
+
+      - name: Build MS2133-AutoCrop-Studio.exe
+        shell: powershell
+        run: |
+          .\build.ps1 -Test
+          $hash = (Get-FileHash -LiteralPath 'MS2133-AutoCrop-Studio.exe' -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  MS2133-AutoCrop-Studio.exe" | Set-Content -Encoding ascii -LiteralPath 'SHA256SUMS.txt'
+          Get-Content 'SHA256SUMS.txt'
+
+      - name: Verify built-in .NET 4.x csc.exe compatibility
+        shell: powershell
+        run: |
+          $fwCsc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+          if (Test-Path $fwCsc) {
+            & $fwCsc /nologo /utf8output /codepage:65001 /target:winexe /platform:x64 /optimize+ /unsafe+ `
+              /out:MS2133-net4-check.exe /win32icon:app.ico /win32manifest:app.manifest `
+              /reference:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.dll `
+              /reference:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Core.dll `
+              /reference:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Drawing.dll `
+              /reference:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Windows.Forms.dll `
+              /reference:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Web.Extensions.dll `
+              src\*.cs
+            if ($LASTEXITCODE -ne 0) { throw "Built-in .NET 4.x csc.exe check failed" }
+            Remove-Item -Force MS2133-net4-check.exe
+            Write-Host "Built-in .NET 4.x csc.exe compatibility verified!"
+          }
+
+      - name: Capture Windows UI screenshots
+        shell: powershell
+        run: |
+          .\tools\capture_screenshots.ps1 -ExePath 'MS2133-AutoCrop-Studio.exe' -OutDir 'screenshots'
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MS2133-AutoCrop-Studio-win-x64
+          path: |
+            MS2133-AutoCrop-Studio.exe
+            SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Upload UI screenshots artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: studio-screenshots
+          path: screenshots/*.png
+          if-no-files-found: error

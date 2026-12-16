@@ -1,0 +1,56 @@
+# Local firmware, device backups and diagnostics
+*.[bB][iI][nN]
+*.[rR][oO][mM]
+*.edid
+*.hex
+*.ocap
+*.img
+*.dump
+*.dmp
+*.dat
+*.csv
+*.log
+backups/
+firmware/
+dumps/
+screenshots/
+!docs/screenshots/
+scratch/
+
+# Keys and credentials
+.env
+.env.*
+*.key
+*.pem
+*.p12
+*.pfx
+*.snk
+*.lic
+private/
+provisioning/
+
+# Build output
+*.exe
+*.dll
+*.pdb
+*.zip
+*.7z
+*.tar.gz
+SHA256SUMS.txt
+build/
+dist/
+bin/
+obj/
+
+# Local tools and editors
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.DS_Store
+Thumbs.db
+.vs/
+.vscode/
+.idea/
+*.swp
