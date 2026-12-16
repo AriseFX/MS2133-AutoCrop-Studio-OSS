@@ -330,7 +330,7 @@ namespace MS2133Studio
         }
 
         private byte[] _firmware;
-        private string _firmwarePath;
+        private string _firmwarePath, _originalFirmwarePath;
         private Ms2133FirmwareReport _inspection;
         private Label _firmwareName, _usbHint, _flashStatus, _flashHint;
         private StatusPill _validity;
@@ -481,7 +481,7 @@ namespace MS2133Studio
             _firmwareReport.Text = Ms2133FirmwareEngine.FormatReportText(report);
             _inspection = report;
             _firmware = bytes;
-            _firmwarePath = path;
+            _firmwarePath = _originalFirmwarePath = path;
             _firmwareName.Text = string.Format("{0}    ·    {1:N0} B", Path.GetFileName(path), bytes.Length);
             _tips.SetToolTip(_firmwareName, path);
             _validity.SetBadge(report.IsValidContainer ? "校验通过" : "校验失败", report.IsValidContainer ? Theme.Accent : Theme.Danger);
@@ -506,10 +506,11 @@ namespace MS2133Studio
                 FileName = Path.GetFileNameWithoutExtension(_firmwarePath) + "-" + suffix + ".bin" })
             {
                 if (save.ShowDialog(this) != DialogResult.OK) return;
-                if (string.Equals(Path.GetFullPath(save.FileName), Path.GetFullPath(_firmwarePath), StringComparison.OrdinalIgnoreCase))
-                    throw new IOException("请选择新的文件名，保留原始固件。");
+                CheckFirmwareDestination(save.FileName);
+                string originalPath = _originalFirmwarePath;
                 File.WriteAllBytes(save.FileName, patched);
                 LoadFirmware(patched, save.FileName);
+                _originalFirmwarePath = originalPath;
                 Notify("已另存并加载固件副本 · " + save.FileName, Theme.Accent);
             }
         }

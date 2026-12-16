@@ -301,11 +301,17 @@ namespace MS2133Studio
             Check(!_saveUsb.Enabled, "Reject lossy USB names");
 
             var sample = SampleContainer.Create(draft, true);
-            LoadFirmware(sample, "local.bin");
+            string samplePath = Path.Combine(Path.GetTempPath(), "local.bin");
+            LoadFirmware(sample, samplePath);
             string before = _inspection.FullSha256;
             using (var dialog = ModeDialog())
                 Check(((Control)dialog.AcceptButton).Enabled, "Compatible local source enables generation");
-            StageMode(sample, "local.bin", false, "", false);
+            StageMode(sample, samplePath, false, "", false);
+            bool protectedInput = false;
+            try { CheckFirmwareDestination(samplePath.ToUpperInvariant()); }
+            catch (IOException) { protectedInput = true; }
+            Check(protectedInput, "Export cannot overwrite original input after staging");
+            CheckFirmwareDestination(Path.Combine(Path.GetTempPath(), "export.bin"));
             Check(_inspection.IsValidContainer && _inspection.HasMjpg240Patch &&
                 _inspection.HeaderDynamicName == Ms2133FirmwareEngine.DefaultEsportsUsbName, "Generate standard firmware offline");
             Check(_inspection.EmbeddedEdid.Sha256 == EdidEngine.ComputeSha256(draft) &&

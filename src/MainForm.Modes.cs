@@ -36,7 +36,9 @@ namespace MS2133Studio
                 DynamicProductName = Ms2133FirmwareEngine.NormalizeEsportsUsbName(name)
             });
             if (!result.Report.IsValidContainer) throw new InvalidDataException(result.Report.ValidationSummary);
+            string originalPath = source == _firmware ? _originalFirmwarePath : path;
             LoadFirmware(result.PatchedBytes, esports ? "MS2133-esports-240hz.bin" : "MS2133-standard.bin");
+            _originalFirmwarePath = originalPath;
             _firmwareName.Text = "待保存  ·  " + _firmwareName.Text;
             _firmwareReport.AppendText("\r\n生成记录  ·  " + label + "\r\n" + string.Join("\r\n", result.Logs));
             _firmwareReport.SelectionStart = 0;
@@ -61,7 +63,7 @@ namespace MS2133Studio
             mode.SelectedIndexChanged += delegate
             {
                 description.Text = mode.SelectedIndex == 0 ?
-                    "仅保留 640 / 512 / 416 / 320 / 256 五档正方形 NV12 输出，关闭锐化并启用低延迟扫描。" :
+                    "640 / 512 / 416 / 320 / 256 五档方形 NV12，关闭锐化并启用低延迟扫描。" :
                     "保留标准分辨率和格式列表，修复 MJPEG 高刷新率冷启动问题。";
             };
             mode.SelectedIndex = 0;
@@ -119,15 +121,21 @@ namespace MS2133Studio
             return dialog;
         }
 
+        private void CheckFirmwareDestination(string destination)
+        {
+            foreach (string path in new[] { _firmwarePath, _originalFirmwarePath })
+                if (!string.IsNullOrEmpty(path) && Path.IsPathRooted(path) &&
+                    string.Equals(Path.GetFullPath(destination), Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("请使用新的文件名，保留当前文件和原始固件。");
+        }
+
         private void ExportImage()
         {
             if (_inspection == null || !_inspection.IsValidContainer) return;
             using (var save = new SaveFileDialog { Filter = "MS2133 固件|*.bin", FileName = Path.GetFileName(_firmwarePath) })
             {
                 if (save.ShowDialog(this) != DialogResult.OK) return;
-                if (Path.IsPathRooted(_firmwarePath) &&
-                    string.Equals(Path.GetFullPath(save.FileName), Path.GetFullPath(_firmwarePath), StringComparison.OrdinalIgnoreCase))
-                    throw new IOException("请保留原文件，使用新的文件名。");
+                CheckFirmwareDestination(save.FileName);
                 File.WriteAllBytes(save.FileName, _firmware);
                 _firmwarePath = save.FileName;
                 _firmwareName.Text = Path.GetFileName(_firmwarePath) + "    ·    " + _firmware.Length.ToString("N0") + " B";
