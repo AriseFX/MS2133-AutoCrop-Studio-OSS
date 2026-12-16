@@ -1,0 +1,33 @@
+; Intel MCS-51 instruction subset used by the MS2133 patches.
+; The two assemblers share this table. Rn adds the register index to the opcode.
+; Fields u8 and u16 are unsigned. rel8 is measured from the next instruction.
+00 NOP
+22 RET
+E4 CLR A
+C3 CLR C
+13 RRC A
+A3 INC DPTR
+E0 MOVX A,@DPTR
+F0 MOVX @DPTR,A
+90 MOV DPTR,#u16
+74 MOV A,#u8
+E5 MOV A,u8
+E8 MOV A,Rn
+F8 MOV Rn,A
+78 MOV Rn,#u8
+C0 PUSH u8
+D0 POP u8
+44 ORL A,#u8
+48 ORL A,Rn
+54 ANL A,#u8
+98 SUBB A,Rn
+02 LJMP u16
+12 LCALL u16
+60 JZ rel8
+70 JNZ rel8
+40 JC rel8
+50 JNC rel8
+80 SJMP rel8
+B4 CJNE A,#u8,rel8
+B5 CJNE A,u8,rel8
+B8 CJNE Rn,#u8,rel8

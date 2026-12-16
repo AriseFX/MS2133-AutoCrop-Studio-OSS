@@ -625,119 +625,6 @@ namespace MS2133Studio
         // =========================================================================
         // Signature-Based 8051 Patcher (Byte-for-Byte Identical to tools/patch_ms2133_roi.py)
         // =========================================================================
-        private sealed class Asm8051
-        {
-            private readonly int _origin;
-            private readonly List<byte> _buf = new List<byte>();
-            private readonly Dictionary<string, int> _labels = new Dictionary<string, int>();
-            private readonly List<Tuple<int, string, string>> _fixups = new List<Tuple<int, string, string>>();
-
-            public Asm8051(int origin) { _origin = origin; }
-            public int Pc { get { return _origin + _buf.Count; } }
-            public void Label(string name) { _labels[name] = Pc; }
-            public void Emit(params int[] bs) { for (int i = 0; i < bs.Length; i++) _buf.Add((byte)(bs[i] & 0xFF)); }
-
-            public void Ret() { Emit(0x22); }
-            public void ClrA() { Emit(0xE4); }
-            public void ClrC() { Emit(0xC3); }
-            public void RrcA() { Emit(0x13); }
-            public void IncDptr() { Emit(0xA3); }
-            public void MovxADptr() { Emit(0xE0); }
-            public void MovxDptrA() { Emit(0xF0); }
-            public void MovDptr(int v) { Emit(0x90, (v >> 8) & 0xFF, v & 0xFF); }
-            public void MovAImm(int v) { Emit(0x74, v); }
-            public void MovADir(int d) { Emit(0xE5, d); }
-            public void MovAR(int r) { Emit(0xE8 + r); }
-            public void MovRA(int r) { Emit(0xF8 + r); }
-            public void Push(int d) { Emit(0xC0, d); }
-            public void Pop(int d) { Emit(0xD0, d); }
-            public void OrlAImm(int v) { Emit(0x44, v); }
-            public void OrlAR(int r) { Emit(0x48 + r); }
-            public void AnlAImm(int v) { Emit(0x54, v); }
-            public void SubbAR(int r) { Emit(0x98 + r); }
-            public void LjmpAbs(int a) { Emit(0x02, (a >> 8) & 0xFF, a & 0xFF); }
-            public void LcallAbs(int a) { Emit(0x12, (a >> 8) & 0xFF, a & 0xFF); }
-
-            private void Rel(int op, string target)
-            {
-                Emit(op);
-                _fixups.Add(Tuple.Create(_buf.Count, target, "rel8"));
-                Emit(0x00);
-            }
-            public void Jz(string t) { Rel(0x60, t); }
-            public void Jnz(string t) { Rel(0x70, t); }
-            public void Jnc(string t) { Rel(0x50, t); }
-            public void Sjmp(string t) { Rel(0x80, t); }
-
-            public void CjneAImm(int v, string t)
-            {
-                Emit(0xB4, v);
-                _fixups.Add(Tuple.Create(_buf.Count, t, "rel8"));
-                Emit(0x00);
-            }
-            public void CjneADir(int d, string t)
-            {
-                Emit(0xB5, d);
-                _fixups.Add(Tuple.Create(_buf.Count, t, "rel8"));
-                Emit(0x00);
-            }
-            public void CjneRImm(int r, int v, string t)
-            {
-                Emit(0xB8 + r, v);
-                _fixups.Add(Tuple.Create(_buf.Count, t, "rel8"));
-                Emit(0x00);
-            }
-            public void Ljmp(string t)
-            {
-                Emit(0x02);
-                _fixups.Add(Tuple.Create(_buf.Count, t, "abs16"));
-                Emit(0x00, 0x00);
-            }
-
-            public void XdataOr(int addr, int mask) { MovDptr(addr); MovxADptr(); OrlAImm(mask); MovxDptrA(); }
-            public void XdataAnd(int addr, int mask) { MovDptr(addr); MovxADptr(); AnlAImm(mask); MovxDptrA(); }
-            public void XdataAndOr(int addr, int am, int om) { MovDptr(addr); MovxADptr(); AnlAImm(am); OrlAImm(om); MovxDptrA(); }
-
-            public void LoadBe16(int addr, int rHi, int rLo)
-            {
-                MovDptr(addr); MovxADptr(); MovRA(rHi);
-                IncDptr(); MovxADptr(); MovRA(rLo);
-            }
-            public void StoreLe16(int addr, int rHi, int rLo)
-            {
-                MovDptr(addr); MovAR(rLo); MovxDptrA();
-                IncDptr(); MovAR(rHi); MovxDptrA();
-            }
-            public void Shr1Pair(int rHi, int rLo)
-            {
-                ClrC(); MovAR(rHi); RrcA(); MovRA(rHi);
-                MovAR(rLo); RrcA(); MovRA(rLo);
-            }
-
-            public byte[] Build()
-            {
-                byte[] res = _buf.ToArray();
-                foreach (var fx in _fixups)
-                {
-                    int off = fx.Item1;
-                    int tAddr = _labels[fx.Item2];
-                    if (fx.Item3 == "rel8")
-                    {
-                        int delta = tAddr - (_origin + off + 1);
-                        if (delta < -128 || delta > 127)
-                            throw new InvalidOperationException("8051 rel8 branch out of range to " + fx.Item2);
-                        res[off] = (byte)(delta & 0xFF);
-                    }
-                    else
-                    {
-                        res[off] = (byte)((tAddr >> 8) & 0xFF);
-                        res[off + 1] = (byte)(tAddr & 0xFF);
-                    }
-                }
-                return res;
-            }
-        }
-
         private static bool TryFindMjpgCallSite(byte[] buf, out int sigOff, out int callOff, out ushort dptrAddr, out ushort targetAddr)
         {
             sigOff = -1;
@@ -891,178 +778,35 @@ namespace MS2133Studio
 
         private static byte[] BuildFmtRemapStub(int origin, ushort fmtXdataAddr, ushort fnHandle, ushort fnSpeed)
         {
-            var a = new Asm8051(origin);
-            a.LcallAbs(fnHandle);
-            a.LcallAbs(fnSpeed);
-            a.MovRA(7);
-            a.MovDptr(0x130A);
-            a.MovxADptr();
-            a.CjneRImm(7, 0x05, "store_fmt");
-            a.CjneAImm(0x01, "store_fmt");
-            a.MovAImm(0x03);
-            a.Label("store_fmt");
-            a.MovDptr(fmtXdataAddr);
-            a.MovxDptrA();
-            a.Ret();
-            return a.Build();
+            return Assembler8051.Assemble("format_remap.asm", origin, new Dictionary<string, int> {
+                { "FMT_XDATA", fmtXdataAddr }, { "FN_HANDLE", fnHandle }, { "FN_SPEED", fnSpeed }
+            });
         }
 
         private static byte[] BuildMjpgClockFixStub(int origin, ushort dptrAddr, ushort origTarget)
         {
-            var a = new Asm8051(origin);
-            a.Push(0xE0);
-            a.XdataOr(0xF04C, 0x04);
-            a.XdataOr(0xF004, 0x10);
-            a.XdataOr(0xF00C, 0x04);
-            a.XdataOr(0xF008, 0x04);
-            a.Pop(0xE0);
-            a.MovDptr(dptrAddr);
-            a.LjmpAbs(origTarget);
-            return a.Build();
+            return Assembler8051.Assemble("mjpg_clock_fix.asm", origin, new Dictionary<string, int> {
+                { "DPTR_ADDR", dptrAddr }, { "ORIG_TARGET", origTarget }
+            });
         }
 
         private static byte[] BuildModeCommitStub(int origin, bool disableSharp, bool nv12Roi, bool fastScanout)
         {
-            var a = new Asm8051(origin);
-            a.XdataOr(0xF04C, 0x01);
-            if (disableSharp)
-            {
-                a.XdataAnd(0xFC8E, 0xEE);
-                a.XdataAnd(0xFC8F, 0xFE);
-            }
-            if (!nv12Roi)
-            {
-                a.Ret();
-                return a.Build();
-            }
+            return Assembler8051.Assemble("mode_commit.asm", origin, new Dictionary<string, int> {
+                { "DISABLE_SHARPENING", disableSharp ? 1 : 0 }, { "NV12_ROI", nv12Roi ? 1 : 0 },
+                { "FAST_SCANOUT", fastScanout ? 1 : 0 }
+            });
+        }
 
-            a.MovADir(0x30);
-            a.CjneAImm(0x03, "clear_xy_fast");
-            a.MovDptr(0xF5BF);
-            a.MovxADptr();
-            a.CjneAImm(0x07, "clear_xy_fast");
-            a.MovDptr(0x1CBA);
-            a.MovxADptr();
-            a.Jnz("enter_roi");
-
-            a.Label("clear_xy_fast");
-            a.ClrA();
-            int[] clearRegs = new int[] { 0xF59C, 0xF59D, 0xF59E, 0xF59F, 0xFE9C, 0xFE9D, 0xFE9E, 0xFE9F };
-            for (int i = 0; i < clearRegs.Length; i++) { a.MovDptr(clearRegs[i]); a.MovxDptrA(); }
-            if (fastScanout)
-            {
-                a.MovDptr(0xF583); a.MovAImm(0x0A); a.MovxDptrA();
-                a.MovDptr(0xFE83); a.MovxDptrA();
-            }
-            a.Ret();
-
-            a.Label("enter_roi");
-            a.Push(0xD0);
-            for (int r = 0; r < 8; r++) a.Push(r);
-
-            a.LoadBe16(0x1DBD, 6, 7);
-            a.LoadBe16(0x1DBF, 0, 1);
-
-            a.MovAR(6); a.OrlAR(7); a.Jnz("out_nz"); a.Ljmp("clear_and_restore");
-
-            a.Label("out_nz");
-            a.MovAR(6); a.CjneADir(0x00, "not_square");
-            a.MovAR(7); a.CjneADir(0x01, "not_square");
-            a.Sjmp("is_square");
-            a.Label("not_square");
-            a.Ljmp("clear_and_restore");
-
-            a.Label("is_square");
-            a.LoadBe16(0x1DA8, 4, 5);
-            a.ClrC(); a.MovAR(5); a.SubbAR(7); a.MovRA(3);
-            a.MovAR(4); a.SubbAR(6); a.MovRA(2);
-            a.Jnc("inw_ok"); a.Ljmp("clear_and_restore");
-
-            a.Label("inw_ok");
-            a.LoadBe16(0x1DAA, 0, 1);
-            a.ClrC(); a.MovAR(1); a.SubbAR(7); a.MovRA(1);
-            a.MovAR(0); a.SubbAR(6); a.MovRA(0);
-            a.Jnc("inh_ok"); a.Ljmp("clear_and_restore");
-
-            a.Label("inh_ok");
-            a.Shr1Pair(0, 1);
-            a.MovAR(1); a.AnlAImm(0xFE); a.MovRA(1);
-            a.StoreLe16(0xF59C, 0, 1);
-            a.Shr1Pair(0, 1);
-            a.StoreLe16(0xFE9C, 0, 1);
-
-            a.Shr1Pair(2, 3);
-            a.MovAR(3); a.AnlAImm(0xFC); a.MovRA(3);
-
-            a.MovDptr(0x1DE1); a.MovxADptr(); a.Jz("full_width");
-
-            a.Shr1Pair(4, 5);
-            a.Shr1Pair(6, 7);
-            a.Shr1Pair(2, 3);
-            a.MovDptr(0xF632); a.MovAImm(0x80); a.MovxDptrA();
-            a.XdataOr(0xF635, 0x01);
-            a.Sjmp("apply_regs");
-
-            a.Label("full_width");
-            a.MovDptr(0xF632); a.MovAImm(0x82); a.MovxDptrA();
-            a.XdataAnd(0xF635, 0xFE);
-
-            a.Label("apply_regs");
-            a.MovDptr(0xF633); a.MovAImm(0x82); a.MovxDptrA();
-
-            a.XdataAndOr(0xF604, 0xC3, 0x04);
-            a.XdataAndOr(0xF605, 0x0F, 0x30);
-            a.StoreLe16(0xF614, 4, 5);
-            a.StoreLe16(0xF61D, 4, 5);
-            a.StoreLe16(0xF11C, 4, 5);
-            a.LoadBe16(0x1DAA, 0, 1);
-            a.StoreLe16(0xF616, 0, 1);
-
-            a.StoreLe16(0xF622, 6, 7);
-            a.LoadBe16(0x1DBD, 0, 1);
-            a.StoreLe16(0xF624, 0, 1);
-            a.StoreLe16(0xF626, 0, 1);
-            a.StoreLe16(0xF628, 0, 1);
-
-            a.Shr1Pair(4, 5); a.Shr1Pair(4, 5);
-            a.StoreLe16(0xF597, 4, 5); a.StoreLe16(0xFE97, 4, 5);
-
-            a.Shr1Pair(6, 7); a.Shr1Pair(6, 7);
-            a.StoreLe16(0xF599, 6, 7); a.StoreLe16(0xFE99, 6, 7);
-
-            a.Shr1Pair(2, 3); a.Shr1Pair(2, 3);
-            a.StoreLe16(0xF59E, 2, 3); a.StoreLe16(0xFE9E, 2, 3);
-
-            if (fastScanout)
-            {
-                // v6.0 DMA Arbiter Quantum: 0x0A -> 0x03 unlocks narrow-Hblank (0.47~0.56us) zero-streak scanout
-                a.MovDptr(0xF583); a.MovAImm(0x03); a.MovxDptrA();
-                a.MovDptr(0xFE83); a.MovxDptrA();
-            }
-
-            a.MovDptr(0xF65E); a.ClrA(); a.MovxDptrA();
-            a.XdataOr(0xF600, 0x01);
-            a.XdataOr(0xF620, 0x01);
-            a.Sjmp("restore_ret");
-
-            a.Label("clear_and_restore");
-            a.ClrA();
-            for (int i = 0; i < clearRegs.Length; i++) { a.MovDptr(clearRegs[i]); a.MovxDptrA(); }
-            a.MovDptr(0xF65E); a.MovxDptrA();
-            if (fastScanout)
-            {
-                a.MovDptr(0xF583); a.MovAImm(0x0A); a.MovxDptrA();
-                a.MovDptr(0xFE83); a.MovxDptrA();
-            }
-            a.XdataOr(0xF600, 0x01);
-
-            a.Label("restore_ret");
-            for (int r = 7; r >= 0; r--) a.Pop(r);
-            a.Pop(0xD0);
-
-            a.Label("fast_ret");
-            a.Ret();
-            return a.Build();
+        private static void WriteSite(byte[] buf, int offset, int size, string file, int? stub = null)
+        {
+            var symbols = stub.HasValue ? new Dictionary<string, int> { { "STUB", stub.Value } } : null;
+            int pc = Bank2CodeBase + offset - Bank2FileBase;
+            byte[] code = Assembler8051.Assemble(file, pc, symbols);
+            if (code.Length != size || offset < Bank2FileBase || offset + size > buf.Length)
+                throw new InvalidOperationException(string.Format("{0} @ 0x{1:X} 需要 {2} 字节，实际 {3} 字节",
+                    file, offset, size, code.Length));
+            Buffer.BlockCopy(code, 0, buf, offset, size);
         }
 
         private static int FindUsb3ConfigDescOffset(byte[] buf)
@@ -1504,9 +1248,7 @@ namespace MS2133Studio
                     byte[] stub = BuildMjpgClockFixStub(cavePc, dptrAddr, targetAddr);
                     if (stub.Length > caveFree) throw new InvalidOperationException("Bank 2 空洞空间不足。");
                     Buffer.BlockCopy(stub, 0, buf, caveFile, stub.Length);
-                    buf[callOff] = 0x12;
-                    buf[callOff + 1] = (byte)((cavePc >> 8) & 0xFF);
-                    buf[callOff + 2] = (byte)(cavePc & 0xFF);
+                    WriteSite(buf, callOff, 3, "call_mjpg.asm", cavePc);
                     res.Logs.Add(string.Format("✓ 注入 1080p240 / 2K144 MJPEG 时钟解锁修复：B2:0x{0:X4} -> B2:0x{1:X4} ({2} B · DPTR=0x{3:X4} -> 0x{4:X4})",
                         callPc, cavePc, stub.Length, dptrAddr, targetAddr));
                     int adv = (stub.Length + 15) & ~15;
@@ -1523,10 +1265,7 @@ namespace MS2133Studio
                 byte[] stub = BuildFmtRemapStub(cavePc, fmtXdataAddr, fnHandle, fnSpeed);
                 if (stub.Length > caveFree) throw new InvalidOperationException("Bank 2 空洞空间不足。");
                 Buffer.BlockCopy(stub, 0, buf, caveFile, stub.Length);
-                buf[fmtHookOff] = 0x12;
-                buf[fmtHookOff + 1] = (byte)((cavePc >> 8) & 0xFF);
-                buf[fmtHookOff + 2] = (byte)(cavePc & 0xFF);
-                for (int k = 3; k < 8; k++) buf[fmtHookOff + k] = 0x00;
+                WriteSite(buf, fmtHookOff, 8, "call_format.asm", cavePc);
                 res.Logs.Add(string.Format("✓ 注入纯净模式格式重映射钩子：B2:0x{0:X4} -> B2:0x{1:X4} ({2} B · XDATA=0x{3:X4} · USB3 NV12 1→3)",
                     fmtHookPc, cavePc, stub.Length, fmtXdataAddr));
                 int adv = (stub.Length + 15) & ~15;
@@ -1540,10 +1279,7 @@ namespace MS2133Studio
                 byte[] stub = BuildModeCommitStub(cavePc, opt.DisableSharpening, nv12Roi, opt.FastScanout);
                 if (stub.Length > caveFree) throw new InvalidOperationException("Bank 2 空洞空间不足。");
                 Buffer.BlockCopy(stub, 0, buf, caveFile, stub.Length);
-                buf[hookOff] = 0x12;
-                buf[hookOff + 1] = (byte)((cavePc >> 8) & 0xFF);
-                buf[hookOff + 2] = (byte)(cavePc & 0xFF);
-                buf[hookOff + 3] = 0x00; buf[hookOff + 4] = 0x00; buf[hookOff + 5] = 0x00; buf[hookOff + 6] = 0x00;
+                WriteSite(buf, hookOff, 7, "call_mode.asm", cavePc);
                 res.Logs.Add(string.Format("✓ 注入视频管线提交钩子：B2:0x{0:X4} -> B2:0x{1:X4} ({2} B · 去锐化={3} · 方形ROI={4} · v6 DMA仲裁={5})",
                     hookPc, cavePc, stub.Length, opt.DisableSharpening ? "开" : "否", nv12Roi ? "开" : "否", opt.FastScanout ? "0x03" : "默认"));
                 int adv = (stub.Length + 15) & ~15;
@@ -1615,14 +1351,8 @@ namespace MS2133Studio
                 }
                 else
                 {
-                    // Replace plug-in `LCALL 0x2C7B` + retry with `SJMP +0x15; NOP` (jumps straight to HDMI 2.0 SCDC setup),
-                    // and replace unplug `LCALL 0x2C7B` with `3x NOP` so flashed EDID stays locked in HDMI RX SRAM 100% intact.
-                    buf[edidPlugOff] = 0x80;
-                    buf[edidPlugOff + 1] = 0x15;
-                    buf[edidPlugOff + 2] = 0x00;
-                    buf[edidUnplugOff] = 0x00;
-                    buf[edidUnplugOff + 1] = 0x00;
-                    buf[edidUnplugOff + 2] = 0x00;
+                    WriteSite(buf, edidPlugOff, 3, "edid_plug.asm");
+                    WriteSite(buf, edidUnplugOff, 3, "edid_unplug.asm");
                     res.Logs.Add(string.Format("✓ 注入环出 EDID 锁定保护：B2:0x{0:X4} (SJMP +0x15) / B2:0x{1:X4} (3×NOP)（阻断原厂合并器踩坏自定义 EDID，保留 HDMI 2.0 环出 SCDC 握手）",
                         plugPc, unplugPc));
                 }

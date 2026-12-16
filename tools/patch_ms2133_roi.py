@@ -25,6 +25,11 @@ import sys
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+if __package__:
+    from .asm8051 import assemble
+else:
+    from asm8051 import assemble
+
 HEADER_SIZE = 0x30
 BODY_SIZE = 0x18000
 CONTAINER_SIZE = 0x18034
@@ -48,16 +53,8 @@ FORBIDDEN_STOCK_USB_NAMES = {
 
 HEADER_MAGIC = bytes.fromhex("3c c3 80 00 ff ff ff ff 80 00 00 02")
 
-# Signatures in Bank 2 (verified on VCK U4 Plus / OCapIII_20261125Fix)
-SIG_MJPG_CALL = bytes.fromhex("e5 30 b4 01 0c a2 af e4 33 90 22 57 12 bd 0e")
-SIG_MJPG_CALL_OFFSET = 12  # offset of `12 bd 0e` (LCALL 0xBD0E) inside signature
-
+# Original firmware signatures for detection only. Generated code lives in asm/.
 SIG_MODE_ENABLE = bytes.fromhex("90 f0 4c e0 44 01 f0 e5 30 b4 03 0a 90 1c ba")
-# Replaces first 7 bytes (`90 f0 4c e0 44 01 f0`) with `12 <hi> <lo> 00 00 00 00`
-
-# Signature at B2:C880 where UVC SET_CUR bFormatIndex (XDATA 0x130A) is loaded into XDATA 0x22D5
-SIG_UVC_FMT_COMMIT = bytes.fromhex("90 13 0a e0 90 22 d5 f0 90 13 0b e0 90 22 d6 f0 12 c6 87")
-# Replaces first 8 bytes (`90 13 0a e0 90 22 d5 f0`) with `12 <hi> <lo> 00 00 00 00 00`
 
 # Signature of stock USB 3.0 ConfigDesc header (wTotalLength=0x05EE=1518, bNumInterfaces=5)
 SIG_USB3_CFG_HDR = bytes.fromhex("09 02 ee 05 05 01 00 80 40 08 0b 00 02 0e 03 00 02")
@@ -157,194 +154,28 @@ PURE_ROI_FAST_SCANOUT_TIMING_RECORDS = [
 
 
 # ---------------------------------------------------------------------------
-# Minimal Self-Verifying 8051 Assembler (with labels & range-checked jumps)
-# ---------------------------------------------------------------------------
-class Asm8051:
-    def __init__(self, origin: int):
-        self.origin = origin
-        self.buf = bytearray()
-        self.labels: Dict[str, int] = {}
-        self.fixups: List[Tuple[int, str, str]] = []  # (offset_in_buf, label, kind)
-
-    @property
-    def pc(self) -> int:
-        return self.origin + len(self.buf)
-
-    def label(self, name: str) -> None:
-        if name in self.labels:
-            raise ValueError(f"Duplicate label: {name}")
-        self.labels[name] = self.pc
-
-    def emit(self, *bs: int) -> None:
-        for b in bs:
-            self.buf.append(b & 0xFF)
-
-    def nop(self) -> None: self.emit(0x00)
-    def ret(self) -> None: self.emit(0x22)
-    def clr_a(self) -> None: self.emit(0xE4)
-    def clr_c(self) -> None: self.emit(0xC3)
-    def rrc_a(self) -> None: self.emit(0x13)
-    def inc_dptr(self) -> None: self.emit(0xA3)
-    def movx_a_dptr(self) -> None: self.emit(0xE0)
-    def movx_dptr_a(self) -> None: self.emit(0xF0)
-    def mov_dptr(self, imm16: int) -> None: self.emit(0x90, (imm16 >> 8) & 0xFF, imm16 & 0xFF)
-    def mov_a_imm(self, imm8: int) -> None: self.emit(0x74, imm8)
-    def mov_a_dir(self, dir8: int) -> None: self.emit(0xE5, dir8)
-    def mov_a_r(self, r: int) -> None: self.emit(0xE8 + r)
-    def mov_r_a(self, r: int) -> None: self.emit(0xF8 + r)
-    def mov_r_imm(self, r: int, imm8: int) -> None: self.emit(0x78 + r, imm8)
-    def push(self, dir8: int) -> None: self.emit(0xC0, dir8)
-    def pop(self, dir8: int) -> None: self.emit(0xD0, dir8)
-    def orl_a_imm(self, imm8: int) -> None: self.emit(0x44, imm8)
-    def orl_a_r(self, r: int) -> None: self.emit(0x48 + r)
-    def anl_a_imm(self, imm8: int) -> None: self.emit(0x54, imm8)
-    def subb_a_r(self, r: int) -> None: self.emit(0x98 + r)
-    def ljmp_abs(self, addr: int) -> None: self.emit(0x02, (addr >> 8) & 0xFF, addr & 0xFF)
-    def lcall_abs(self, addr: int) -> None: self.emit(0x12, (addr >> 8) & 0xFF, addr & 0xFF)
-
-    def _rel_branch(self, opcode: int, target: str) -> None:
-        self.emit(opcode)
-        self.fixups.append((len(self.buf), target, "rel8"))
-        self.emit(0x00)
-
-    def jz(self, target: str) -> None: self._rel_branch(0x60, target)
-    def jnz(self, target: str) -> None: self._rel_branch(0x70, target)
-    def jc(self, target: str) -> None: self._rel_branch(0x40, target)
-    def jnc(self, target: str) -> None: self._rel_branch(0x50, target)
-    def sjmp(self, target: str) -> None: self._rel_branch(0x80, target)
-
-    def cjne_a_imm(self, imm8: int, target: str) -> None:
-        self.emit(0xB4, imm8)
-        self.fixups.append((len(self.buf), target, "rel8"))
-        self.emit(0x00)
-
-    def cjne_a_dir(self, dir8: int, target: str) -> None:
-        self.emit(0xB5, dir8)
-        self.fixups.append((len(self.buf), target, "rel8"))
-        self.emit(0x00)
-
-    def cjne_r_imm(self, r: int, imm8: int, target: str) -> None:
-        self.emit(0xB8 + r, imm8)
-        self.fixups.append((len(self.buf), target, "rel8"))
-        self.emit(0x00)
-
-    def ljmp(self, target: str) -> None:
-        self.emit(0x02)
-        self.fixups.append((len(self.buf), target, "abs16"))
-        self.emit(0x00, 0x00)
-
-    def lcall(self, target: str) -> None:
-        self.emit(0x12)
-        self.fixups.append((len(self.buf), target, "abs16"))
-        self.emit(0x00, 0x00)
-
-    # Convenience compound macros
-    def xdata_or(self, addr: int, mask: int) -> None:
-        self.mov_dptr(addr)
-        self.movx_a_dptr()
-        self.orl_a_imm(mask)
-        self.movx_dptr_a()
-
-    def xdata_and(self, addr: int, mask: int) -> None:
-        self.mov_dptr(addr)
-        self.movx_a_dptr()
-        self.anl_a_imm(mask)
-        self.movx_dptr_a()
-
-    def xdata_and_or(self, addr: int, and_mask: int, or_mask: int) -> None:
-        self.mov_dptr(addr)
-        self.movx_a_dptr()
-        self.anl_a_imm(and_mask)
-        self.orl_a_imm(or_mask)
-        self.movx_dptr_a()
-
-    def load_be16(self, addr: int, r_hi: int, r_lo: int) -> None:
-        self.mov_dptr(addr)
-        self.movx_a_dptr()
-        self.mov_r_a(r_hi)
-        self.inc_dptr()
-        self.movx_a_dptr()
-        self.mov_r_a(r_lo)
-
-    def store_le16(self, addr: int, r_hi: int, r_lo: int) -> None:
-        self.mov_dptr(addr)
-        self.mov_a_r(r_lo)
-        self.movx_dptr_a()
-        self.inc_dptr()
-        self.mov_a_r(r_hi)
-        self.movx_dptr_a()
-
-    def shr1_pair(self, r_hi: int, r_lo: int) -> None:
-        self.clr_c()
-        self.mov_a_r(r_hi)
-        self.rrc_a()
-        self.mov_r_a(r_hi)
-        self.mov_a_r(r_lo)
-        self.rrc_a()
-        self.mov_r_a(r_lo)
-
-    def build(self) -> bytes:
-        for off, target, kind in self.fixups:
-            if target not in self.labels:
-                raise ValueError(f"Unresolved label: {target}")
-            t_addr = self.labels[target]
-            if kind == "rel8":
-                next_pc = self.origin + off + 1
-                delta = t_addr - next_pc
-                if delta < -128 or delta > 127:
-                    raise ValueError(f"rel8 out of range ({delta}) to label {target} at 0x{t_addr:04X}")
-                self.buf[off] = delta & 0xFF
-            elif kind == "abs16":
-                self.buf[off] = (t_addr >> 8) & 0xFF
-                self.buf[off + 1] = t_addr & 0xFF
-            else:
-                raise ValueError(f"Unknown fixup kind: {kind}")
-        return bytes(self.buf)
-
-
-# ---------------------------------------------------------------------------
-# Code Generators for Bank 2 Code Cave
+# Bank 2 routines and fixed-width call sites
 # ---------------------------------------------------------------------------
 def build_fmt_remap_stub(origin: int, fmt_xdata_addr: int = 0x22D5, fn_handle: int = 0x33A8, fn_speed: int = 0x37EA) -> bytes:
-    """
-    24-byte stub hooked at UVC SET_CUR bFormatIndex store (`MOV DPTR,#0x130A; MOVX A,@DPTR; MOV DPTR,#fmtXdata; MOVX @DPTR,A` -> `LCALL origin; 5x NOP`).
-    In Pure-ROI mode, USB 3.0 ConfigDesc exposes only 1 format:
-      - Format descriptor #1: NV12 (bFormatIndex = 1, 5 square ROI modes @ 240fps)
-    When USB 3.0 SuperSpeed (speed==5), translates host bFormatIndex 1 -> internal 3 (NV12).
-    Leaves USB 2.0 (speed!=5) completely untouched.
-    """
-    a = Asm8051(origin)
-    a.lcall_abs(fn_handle)       # load USB device handle
-    a.lcall_abs(fn_speed)        # A = USB speed (5=SuperSpeed USB3, 3=HighSpeed USB2)
-    a.mov_r_a(7)                 # R7 = USB speed
-    a.mov_dptr(0x130A)           # host bFormatIndex from SET_CUR
-    a.movx_a_dptr()
-    a.cjne_r_imm(7, 0x05, "store_fmt")  # non-USB3 -> passthrough
-    a.cjne_a_imm(0x01, "store_fmt")     # USB3 NV12 (1) -> internal NV12 (3)
-    a.mov_a_imm(0x03)
-    a.label("store_fmt")
-    a.mov_dptr(fmt_xdata_addr)
-    a.movx_dptr_a()
-    a.ret()
-    return a.build()
+    return assemble("format_remap.asm", origin, FMT_XDATA=fmt_xdata_addr,
+                    FN_HANDLE=fn_handle, FN_SPEED=fn_speed)
 
 
 def build_mjpg_clock_fix_stub(origin: int, orig_target: int = 0xBD0E, dptr_addr: int = 0x2257) -> bytes:
-    """
-    38-byte stub hooked at MJPEG init call (`LCALL orig_target` -> `LCALL origin`).
-    Unlocks all 4 MJPEG clock/reset gates before calling original MJPEG encoder init.
-    Preserves ACC and DPTR=dptr_addr identically.
-    """
-    a = Asm8051(origin)
-    a.push(0xE0)                # PUSH ACC
-    a.xdata_or(0xF04C, 0x04)    # MJPEG top clock gate
-    a.xdata_or(0xF004, 0x10)    # MJPEG reset/clock bit 4
-    a.xdata_or(0xF00C, 0x04)    # MJPEG engine clock bit 2
-    a.xdata_or(0xF008, 0x04)    # MJPEG bus/core bit 2
-    a.pop(0xE0)                 # POP ACC
-    a.mov_dptr(dptr_addr)       # Restore DPTR expected by orig_target
-    a.ljmp_abs(orig_target)     # Tail-call original MJPEG init
-    return a.build()
+    return assemble("mjpg_clock_fix.asm", origin, ORIG_TARGET=orig_target, DPTR_ADDR=dptr_addr)
+
+
+def build_mode_commit_hook_stub(origin: int, disable_sharpening: bool, nv12_square_roi: bool, fast_scanout: bool = False) -> bytes:
+    return assemble("mode_commit.asm", origin, DISABLE_SHARPENING=disable_sharpening,
+                    NV12_ROI=nv12_square_roi, FAST_SCANOUT=fast_scanout)
+
+
+def _write_site(buf: bytearray, offset: int, size: int, filename: str, **symbols: int) -> None:
+    origin = BANK2_CODE_BASE + offset - BANK2_FILE_BASE
+    code = assemble(filename, origin, **symbols)
+    if len(code) != size or offset < BANK2_FILE_BASE or offset + size > len(buf):
+        raise ValueError(f"{filename}: expected {size} bytes at Bank 2 offset 0x{offset:X}, got {len(code)}")
+    buf[offset:offset + size] = code
 
 
 def find_mjpg_call_site(buf: bytes) -> Tuple[int, int, int, int]:
@@ -438,227 +269,6 @@ def find_uvc_fmt_commit_site(buf: bytes) -> Tuple[int, int, int, int]:
     if fmt_xdata == 0x22D5:
         return hook_off, fmt_xdata, 0x33A8, 0x37EA
     raise RuntimeError("Failed to auto-locate USB speed query helpers near UVC SET_CUR handler.")
-
-
-def build_mode_commit_hook_stub(origin: int, disable_sharpening: bool, nv12_square_roi: bool, fast_scanout: bool = False) -> bytes:
-    """
-    Hooked at B2:D5CC (replacing 7-byte `0xF04C |= 0x01` with `LCALL origin; 4x NOP`).
-    1. Always executes displaced `0xF04C |= 0x01`.
-    2. If disable_sharpening: clears 0xFC8E bits 0 & 4 (`&= 0xEE`) and 0xFC8F bit 0 (`&= 0xFE`).
-    3. If nv12_square_roi: when DATA[0x30]==0x03 (NV12) && XDATA[0xF5BF]==0x07 && XDATA[0x1CBA]!=0
-       && OutW==OutH && OutW!=0 && OutW<=InW && OutH<=InH, applies silicon-verified
-       Hardware Center ROI crop on pre-scaler bypass + dual-channel SDRAM DMA + Scaler + shadow commit.
-    Preserves PSW and R0..R7 completely.
-    """
-    a = Asm8051(origin)
-
-    # 1. Original displaced instruction: XDATA[0xF04C] |= 0x01
-    a.xdata_or(0xF04C, 0x01)
-
-    # 2. Optional default sharpening disable (zero halo on text/crosshair)
-    if disable_sharpening:
-        a.xdata_and(0xFC8E, 0xEE)
-        a.xdata_and(0xFC8F, 0xFE)
-
-    if not nv12_square_roi:
-        a.ret()
-        return a.build()
-
-    # 3. Fast guard: only active for NV12 (DATA[0x30] == 0x03) with SDRAM active (F5BF==0x07, 1CBA!=0)
-    a.mov_a_dir(0x30)
-    a.cjne_a_imm(0x03, "clear_xy_fast")
-    a.mov_dptr(0xF5BF)
-    a.movx_a_dptr()
-    a.cjne_a_imm(0x07, "clear_xy_fast")
-    a.mov_dptr(0x1CBA)
-    a.movx_a_dptr()
-    a.jnz("enter_roi")
-
-    a.label("clear_xy_fast")
-    # Ensure non-ROI modes never inherit stale X/Y DMA crop offsets from a prior square ROI session
-    a.clr_a()
-    for reg in (0xF59C, 0xF59D, 0xF59E, 0xF59F, 0xFE9C, 0xFE9D, 0xFE9E, 0xFE9F):
-        a.mov_dptr(reg)
-        a.movx_dptr_a()
-    if fast_scanout:
-        a.mov_dptr(0xF583)
-        a.mov_a_imm(0x0A)
-        a.movx_dptr_a()
-        a.mov_dptr(0xFE83)
-        a.movx_dptr_a()
-    a.ret()
-
-    a.label("enter_roi")
-    # Save PSW and R0..R7 (direct IRAM 0x00..0x07, bank 0)
-    a.push(0xD0)
-    for r in range(8):
-        a.push(r)
-
-    # Load OutW -> R6:R7 (from XDATA 0x1DBD..0x1DBE) and OutH -> R0:R1 (0x1DBF..0x1DC0)
-    a.load_be16(0x1DBD, 6, 7)
-    a.load_be16(0x1DBF, 0, 1)
-
-    # Require OutW != 0
-    a.mov_a_r(6)
-    a.orl_a_r(7)
-    a.jnz("out_nz")
-    a.ljmp("clear_and_restore")
-
-    a.label("out_nz")
-    # Require square mode: OutW == OutH (R6==R0 && R7==R1)
-    a.mov_a_r(6)
-    a.cjne_a_dir(0x00, "not_square")
-    a.mov_a_r(7)
-    a.cjne_a_dir(0x01, "not_square")
-    a.sjmp("is_square")
-    a.label("not_square")
-    a.ljmp("clear_and_restore")
-
-    a.label("is_square")
-    # Load InW -> R4:R5 (0x1DA8..0x1DA9); compute diffX = InW - OutW -> R2:R3
-    a.load_be16(0x1DA8, 4, 5)
-    a.clr_c()
-    a.mov_a_r(5)
-    a.subb_a_r(7)
-    a.mov_r_a(3)
-    a.mov_a_r(4)
-    a.subb_a_r(6)
-    a.mov_r_a(2)
-    a.jnc("inw_ok")
-    a.ljmp("clear_and_restore")
-
-    a.label("inw_ok")
-    # Load InH -> R0:R1 (0x1DAA..0x1DAB); compute diffY = InH - OutH (= InH - R6:R7) -> R0:R1
-    a.load_be16(0x1DAA, 0, 1)
-    a.clr_c()
-    a.mov_a_r(1)
-    a.subb_a_r(7)
-    a.mov_r_a(1)
-    a.mov_a_r(0)
-    a.subb_a_r(6)
-    a.mov_r_a(0)
-    a.jnc("inh_ok")
-    a.ljmp("clear_and_restore")
-
-    a.label("inh_ok")
-    # yStart = (diffY >> 1) & ~1 -> R0:R1
-    a.shr1_pair(0, 1)
-    a.mov_a_r(1)
-    a.anl_a_imm(0xFE)
-    a.mov_r_a(1)
-    a.store_le16(0xF59C, 0, 1)    # Luma Y_start
-    a.shr1_pair(0, 1)             # Chroma Y_start = yStart >> 1
-    a.store_le16(0xFE9C, 0, 1)
-
-    # xFull = (diffX >> 1) & ~3 -> R2:R3
-    a.shr1_pair(2, 3)
-    a.mov_a_r(3)
-    a.anl_a_imm(0xFC)
-    a.mov_r_a(3)
-
-    # Check half-width flag XDATA[0x1DE1]:
-    #   if 1: sdramW=InW>>1, cropInW=OutW>>1, xSdram=xFull>>1, F632=0x80, F635|=0x01 (H-upscale!)
-    #   if 0: sdramW=InW,    cropInW=OutW,    xSdram=xFull,    F632=0x82, F635&=0xFE (1:1 bypass)
-    a.mov_dptr(0x1DE1)
-    a.movx_a_dptr()
-    a.jz("full_width")
-
-    # Half-width (e.g. 1080p@240Hz -> 960x1080 in SDRAM)
-    a.shr1_pair(4, 5)             # R4:R5 = sdramW = InW >> 1
-    a.shr1_pair(6, 7)             # R6:R7 = cropInW = OutW >> 1
-    a.shr1_pair(2, 3)             # R2:R3 = xSdram = xFull >> 1
-    a.mov_dptr(0xF632)
-    a.mov_a_imm(0x80)             # H-Scaler 2x restore (cropInW -> OutW)
-    a.movx_dptr_a()
-    a.xdata_or(0xF635, 0x01)      # CRITICAL: Enable H-Scaler Upscale mode (B2:ABF2)!
-    a.sjmp("apply_regs")
-
-    a.label("full_width")
-    a.mov_dptr(0xF632)
-    a.mov_a_imm(0x82)             # Pure 1:1 H-Scaler bypass
-    a.movx_dptr_a()
-    a.xdata_and(0xF635, 0xFE)     # Disable H-Scaler Upscale mode
-
-    a.label("apply_regs")
-    # V-Scaler always pure 1:1 bypass
-    a.mov_dptr(0xF633)
-    a.mov_a_imm(0x82)
-    a.movx_dptr_a()
-
-    # Pre-scaler bypass: keep full sdramW x InH into SDRAM
-    a.xdata_and_or(0xF604, 0xC3, 0x04)
-    a.xdata_and_or(0xF605, 0x0F, 0x30)
-    a.store_le16(0xF614, 4, 5)    # Post-Input Active W = sdramW
-    a.store_le16(0xF61D, 4, 5)    # Pre-Scaler output W = sdramW
-    a.store_le16(0xF11C, 4, 5)    # Line buffer W = sdramW
-    a.load_be16(0x1DAA, 0, 1)     # InH
-    a.store_le16(0xF616, 0, 1)    # Post-Input Active H = InH
-
-    # Scaler SrcW = cropInW (R6:R7), DstW = OutW, SrcH = OutH, DstH = OutH
-    a.store_le16(0xF622, 6, 7)    # Scaler SrcW = cropInW
-    a.load_be16(0x1DBD, 0, 1)     # OutW (== OutH)
-    a.store_le16(0xF624, 0, 1)    # Scaler DstW = OutW
-    a.store_le16(0xF626, 0, 1)    # Scaler SrcH = OutH
-    a.store_le16(0xF628, 0, 1)    # Scaler DstH = OutH
-
-    # DMA Write Stride: F597 = FE97 = sdramW >> 2 (R4:R5 >>= 2)
-    a.shr1_pair(4, 5)
-    a.shr1_pair(4, 5)
-    a.store_le16(0xF597, 4, 5)
-    a.store_le16(0xFE97, 4, 5)
-
-    # DMA Read Crop Width: F599 = FE99 = cropInW >> 2 (R6:R7 >>= 2)
-    a.shr1_pair(6, 7)
-    a.shr1_pair(6, 7)
-    a.store_le16(0xF599, 6, 7)
-    a.store_le16(0xFE99, 6, 7)
-
-    # DMA Read X_start: F59E = FE9E = xSdram >> 2 (R2:R3 >>= 2)
-    a.shr1_pair(2, 3)
-    a.shr1_pair(2, 3)
-    a.store_le16(0xF59E, 2, 3)
-    a.store_le16(0xFE9E, 2, 3)
-
-    if fast_scanout:
-        # v6.0 DMA Arbiter Quantum: 0x0A -> 0x03 unlocks narrow-Hblank (0.47~0.56us) zero-streak scanout
-        a.mov_dptr(0xF583)
-        a.mov_a_imm(0x03)
-        a.movx_dptr_a()
-        a.mov_dptr(0xFE83)
-        a.movx_dptr_a()
-
-    # Shadow commit + Scaler coefficient reload trigger (0xF620 bit 0, B2:AC80)!
-    a.mov_dptr(0xF65E)
-    a.clr_a()
-    a.movx_dptr_a()
-    a.xdata_or(0xF600, 0x01)
-    a.xdata_or(0xF620, 0x01)
-    a.sjmp("restore_ret")
-
-    a.label("clear_and_restore")
-    a.clr_a()
-    for reg in (0xF59C, 0xF59D, 0xF59E, 0xF59F, 0xFE9C, 0xFE9D, 0xFE9E, 0xFE9F):
-        a.mov_dptr(reg)
-        a.movx_dptr_a()
-    # Commit cleared X/Y DMA crop offsets to shadow registers (Hybrid non-square NV12 safety)
-    a.mov_dptr(0xF65E)
-    a.movx_dptr_a()
-    if fast_scanout:
-        a.mov_dptr(0xF583)
-        a.mov_a_imm(0x0A)
-        a.movx_dptr_a()
-        a.mov_dptr(0xFE83)
-        a.movx_dptr_a()
-    a.xdata_or(0xF600, 0x01)
-
-    a.label("restore_ret")
-    for r in range(7, -1, -1):
-        a.pop(r)
-    a.pop(0xD0)
-
-    a.label("fast_ret")
-    a.ret()
-    return a.build()
 
 
 # ---------------------------------------------------------------------------
@@ -1576,7 +1186,7 @@ def patch_firmware(
             if len(stub) > cave_free:
                 raise RuntimeError("Insufficient Bank 2 cave space for MJPG stub.")
             buf[cave_file : cave_file + len(stub)] = stub
-            buf[call_file : call_file + 3] = bytes([0x12, (mjpg_cave_pc >> 8) & 0xFF, mjpg_cave_pc & 0xFF])
+            _write_site(buf, call_file, 3, "call_mjpg.asm", STUB=mjpg_cave_pc)
             logs.append(
                 f"Injected MJPG240 clock fix: B2:0x{call_pc:04X} (file 0x{call_file:05X}) LCALL 0x{mjpg_orig_target:04X} -> LCALL 0x{mjpg_cave_pc:04X} ({len(stub)} B, DPTR=0x{mjpg_dptr:04X})"
             )
@@ -1594,7 +1204,7 @@ def patch_firmware(
         if len(stub) > cave_free:
             raise RuntimeError("Insufficient Bank 2 cave space for format remap stub.")
         buf[cave_file : cave_file + len(stub)] = stub
-        buf[fmt_hook_file : fmt_hook_file + 8] = bytes([0x12, (fmt_cave_pc >> 8) & 0xFF, fmt_cave_pc & 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00])
+        _write_site(buf, fmt_hook_file, 8, "call_format.asm", STUB=fmt_cave_pc)
         logs.append(
             f"Injected Pure-ROI Format Remap hook: B2:0x{fmt_hook_pc:04X} (file 0x{fmt_hook_file:05X}) -> LCALL 0x{fmt_cave_pc:04X} ({len(stub)} B, XDATA=0x{fmt_xdata:04X})"
         )
@@ -1612,7 +1222,7 @@ def patch_firmware(
         if len(stub) > cave_free:
             raise RuntimeError("Insufficient Bank 2 cave space for ROI/Sharpening stub.")
         buf[cave_file : cave_file + len(stub)] = stub
-        buf[hook_file : hook_file + 7] = bytes([0x12, (roi_cave_pc >> 8) & 0xFF, roi_cave_pc & 0xFF, 0x00, 0x00, 0x00, 0x00])
+        _write_site(buf, hook_file, 7, "call_mode.asm", STUB=roi_cave_pc)
         logs.append(
             f"Injected Mode Commit hook: B2:0x{hook_pc:04X} (file 0x{hook_file:05X}) -> LCALL 0x{roi_cave_pc:04X} ({len(stub)} B; sharpOff={disable_sharpening}, nv12Roi={nv12_square_roi}, fastScanoutV6={fast_scanout})"
         )
@@ -1647,8 +1257,8 @@ def patch_firmware(
         if already_locked:
             logs.append(f"Loop-out EDID lock already present: B2:0x{plug_pc:04X} / B2:0x{unplug_pc:04X}")
         else:
-            buf[plug_off : plug_off + 3] = b"\x80\x15\x00"
-            buf[unplug_off : unplug_off + 3] = b"\x00\x00\x00"
+            _write_site(buf, plug_off, 3, "edid_plug.asm")
+            _write_site(buf, unplug_off, 3, "edid_unplug.asm")
             logs.append(
                 f"Injected Loop-out EDID lock: B2:0x{plug_pc:04X} (SJMP +0x15) / B2:0x{unplug_pc:04X} (3x NOP); "
                 f"HDMI 2.0 SCDC TX handshake preserved intact"

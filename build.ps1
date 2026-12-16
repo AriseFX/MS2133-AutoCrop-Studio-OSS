@@ -1,6 +1,7 @@
 ﻿param(
     [string]$OutName = 'MS2133-AutoCrop-Studio.exe',
-    [switch]$Test
+    [switch]$Test,
+    [switch]$UseFrameworkCompiler
 )
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
@@ -11,6 +12,7 @@ $cscCandidates = @(
     'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\Roslyn\csc.exe',
     'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 )
+if ($UseFrameworkCompiler) { $cscCandidates = @($cscCandidates[-1]) }
 $csc = $cscCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $csc) {
     throw "未找到可用的 C# 编译器 (csc.exe)，请确认已安装 .NET Framework 4.x 或 Visual Studio Build Tools。"
@@ -46,6 +48,14 @@ $argsList = @(
     "/reference:$fwDir\System.Web.Extensions.dll"
 )
 
+# Keep the desktop application self-contained, including the offline smoke tests.
+$asmDir = Join-Path $root 'asm'
+foreach ($file in (Get-ChildItem -LiteralPath $asmDir -File)) {
+    if ($file.Extension -eq '.asm' -or $file.Name -eq '8051.tbl') {
+        $argsList += "/resource:$($file.FullName),MS2133.Asm.$($file.Name)"
+    }
+}
+
 Write-Host "Using compiler: $csc"
 # The Framework compiler requires /target and /out before all input files.
 & $csc @argsList /target:winexe "/out:$outExe" "$root\src\*.cs"
@@ -59,7 +69,7 @@ if ($Test) {
     try {
         & $csc @argsList /target:exe /main:MS2133Studio.MainForm "/out:$testExe" "$root\src\*.cs" "$root\tests\StudioSmoke.cs" "$root\tests\SampleContainer.cs"
         if ($LASTEXITCODE -ne 0) { throw "Smoke test build failed" }
-        & $testExe
+        & $testExe (Join-Path $root 'tests\asm8051.vectors')
         if ($LASTEXITCODE -ne 0) { throw "Studio smoke tests failed" }
     } finally {
         Remove-Item -LiteralPath $testExe -ErrorAction SilentlyContinue

@@ -24,9 +24,30 @@ namespace MS2133Studio
             _checks++;
         }
 
-        [STAThread]
-        public static void Main()
+        private static void CheckAssembly(string path)
         {
+            int count = 0;
+            foreach (var line in File.ReadLines(path))
+            {
+                if (line.Length == 0 || line.StartsWith("#")) continue;
+                var fields = line.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                var symbols = new Dictionary<string, int>();
+                for (int i = 3; i < fields.Length; i++)
+                {
+                    var pair = fields[i].Split('=');
+                    symbols.Add(pair[0], Convert.ToInt32(pair[1], 16));
+                }
+                var bytes = Assembler8051.Assemble(fields[0], Convert.ToInt32(fields[1], 16), symbols);
+                Check(Ms2133HidBackend.ComputeSha256Hex(bytes) == fields[2], "8051 output mismatch: " + line);
+                count++;
+            }
+            Check(count != 0, "Missing 8051 test vectors");
+        }
+
+        [STAThread]
+        public static void Main(string[] args)
+        {
+            CheckAssembly(args[0]);
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             using (MainForm window = new OfflineWindow())

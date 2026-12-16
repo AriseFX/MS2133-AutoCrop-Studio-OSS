@@ -82,6 +82,7 @@ python tools/patch_ms2133_roi.py backups/my-ms2133-stock.bin ms2133-esports.bin 
 
 ## 开发与测试
 
+- [asm](../asm/README.md) 存放 Python 和 Windows 版共用的 8051 汇编源码。修改后重新构建即可更新单文件 EXE。
 - [src](../src) 包含桌面程序、HID 通信、预览、固件和 EDID 处理代码。
 - [tests](../tests) 使用内置固件和内存中的合成数据，覆盖窗口交互、输入校验、两种模式生成、USB 改名、EDID 替换和原始数据保护。测试不访问硬件。
 - [tools](../tools) 包含命令行工具、界面截图和提交检查脚本。执行 `git add` 后可运行 `python tools/check_public_tree.py`，检查暂存内容。只有指定路径和摘要匹配的固件可以随仓库发布。

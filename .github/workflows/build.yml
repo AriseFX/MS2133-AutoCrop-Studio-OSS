@@ -24,6 +24,10 @@ jobs:
         shell: pwsh
         run: python tools/check_public_tree.py
 
+      - name: Verify 8051 assembly
+        shell: pwsh
+        run: python -m unittest discover -s tests -p "test_asm8051.py" -v
+
       - name: Test Python CLI self-test
         shell: pwsh
         run: |
@@ -44,16 +48,7 @@ jobs:
         run: |
           $fwCsc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
           if (Test-Path $fwCsc) {
-            & $fwCsc /nologo /utf8output /codepage:65001 /target:winexe /platform:x64 /optimize+ /unsafe+ `
-              /resource:firmware/MS2133-AutoCap-1A07170E.bin,MS2133.AutoCap.bin `
-              /out:MS2133-net4-check.exe /win32icon:app.ico /win32manifest:app.manifest `
-              /reference:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.dll `
-              /reference:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Core.dll `
-              /reference:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Drawing.dll `
-              /reference:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Windows.Forms.dll `
-              /reference:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Web.Extensions.dll `
-              src\*.cs
-            if ($LASTEXITCODE -ne 0) { throw "Built-in .NET 4.x csc.exe check failed" }
+            .\build.ps1 -UseFrameworkCompiler -OutName 'MS2133-net4-check.exe'
             Remove-Item -Force MS2133-net4-check.exe
             Write-Host "Built-in .NET 4.x csc.exe compatibility verified!"
           }
