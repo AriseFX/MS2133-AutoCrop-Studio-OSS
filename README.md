@@ -9,7 +9,7 @@
 
 ## 快速开始
 
-推荐 Windows 10 或 11 x64 和 .NET Framework 4.8。无需安装第三方 C# 包。在 PowerShell 中从源码构建并执行离线测试。
+推荐 Windows 10 或 11 x64 和 .NET Framework 4.8。无需安装第三方 C# 包。可在 PowerShell 中运行以下命令，从源码构建并执行离线测试。
 
 ```powershell
 git clone https://github.com/AriseFX/MS2133-AutoCrop-Studio-OSS.git
@@ -19,6 +19,10 @@ cd MS2133-AutoCrop-Studio-OSS
 ```
 
 也可以登录 GitHub，在 [Windows 构建记录](https://github.com/AriseFX/MS2133-AutoCrop-Studio-OSS/actions/workflows/build.yml) 中选择 `main` 分支成功的运行，下载 `MS2133-AutoCrop-Studio-win-x64`。解压后可用 `Get-FileHash .\MS2133-AutoCrop-Studio.exe` 对照包内的 `SHA256SUMS.txt`。
+
+![设备总览](docs/screenshots/01-dashboard.png)
+
+[实时预览](docs/screenshots/02-preview.png) · [画面裁剪](docs/screenshots/07-crop.png) · [寄存器](docs/screenshots/08-registers.png) · [EDID 编辑](docs/screenshots/09-edid.png) · [固件管理](docs/screenshots/03-firmware.png) · [生成固件](docs/screenshots/10-firmware-mode.png) · [固件详情](docs/screenshots/06-firmware-modal.png) · [操作日志](docs/screenshots/04-logs.png) · [延迟测试](docs/screenshots/05-latency.png)
 
 ## 固件模式
 
