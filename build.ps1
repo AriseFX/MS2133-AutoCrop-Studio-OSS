@@ -24,7 +24,13 @@ if (-not (Test-Path $iconFile)) {
 
 $outExe = Join-Path $root $OutName
 
+$firmware = Join-Path $root 'firmware/MS2133-AutoCap-1A07170E.bin'
+if ((Get-FileHash -LiteralPath $firmware -Algorithm SHA256).Hash -ne '1f83e8b5f3b40530c3bd27a9f88f01e8340d6e0bd65140c0a641c041052895b4') {
+    throw "内置固件校验失败，请从仓库恢复正确的固件文件。"
+}
+
 $argsList = @(
+    "/resource:$firmware,MS2133.AutoCap.bin",
     '/nologo',
     '/utf8output',
     '/codepage:65001',

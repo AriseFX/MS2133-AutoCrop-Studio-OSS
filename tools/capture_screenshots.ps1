@@ -24,7 +24,7 @@ try {
         "/reference:$fwDir\System.Drawing.dll" `
         "/reference:$fwDir\System.Windows.Forms.dll" `
         "/reference:$exeFull" `
-        (Join-Path $PSScriptRoot 'capture_screenshots.cs') (Join-Path $root 'tests\SampleContainer.cs')
+        (Join-Path $PSScriptRoot 'capture_screenshots.cs')
     if ($LASTEXITCODE -ne 0) { throw "Failed to compile capture_screenshots.cs" }
 
     & $tmpExe $outFull

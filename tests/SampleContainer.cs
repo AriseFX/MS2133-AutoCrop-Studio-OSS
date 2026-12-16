@@ -1,6 +1,6 @@
 namespace MS2133Studio
 {
-    // Non-bootable, in-memory data for offline tests and screenshots only.
+    // Non-bootable, in-memory data for offline tests only.
     // This file is never compiled into the application.
     internal static class SampleContainer
     {

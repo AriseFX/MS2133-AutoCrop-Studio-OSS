@@ -28,6 +28,8 @@ jobs:
         shell: pwsh
         run: |
           python tools/ms2133_lab.py selftest
+          if ($LASTEXITCODE -ne 0) { throw "CLI self-test failed" }
+          python tools/patch_ms2133_roi.py firmware/MS2133-AutoCap-1A07170E.bin "$env:RUNNER_TEMP/ms2133-esports.bin" --disable-sharpening --pure-roi --fast-scanout
 
       - name: Build MS2133-AutoCrop-Studio.exe
         shell: powershell
@@ -43,6 +45,7 @@ jobs:
           $fwCsc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
           if (Test-Path $fwCsc) {
             & $fwCsc /nologo /utf8output /codepage:65001 /target:winexe /platform:x64 /optimize+ /unsafe+ `
+              /resource:firmware/MS2133-AutoCap-1A07170E.bin,MS2133.AutoCap.bin `
               /out:MS2133-net4-check.exe /win32icon:app.ico /win32manifest:app.manifest `
               /reference:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.dll `
               /reference:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Core.dll `

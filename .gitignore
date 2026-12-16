@@ -11,7 +11,8 @@
 *.csv
 *.log
 backups/
-firmware/
+firmware/*
+!/firmware/MS2133-AutoCap-1A07170E.bin
 dumps/
 screenshots/
 !docs/screenshots/

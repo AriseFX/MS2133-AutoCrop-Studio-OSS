@@ -202,7 +202,15 @@ namespace MS2133Studio
                 dialog.Show(this);
                 Application.DoEvents();
                 Check(dialog.Visible && dialog.AcceptButton != null, "Mode chooser opens offline");
-                Check(!((Control)dialog.AcceptButton).Enabled, "No implicit firmware source");
+                var source = (ModernComboBox)dialog.Controls.Find("FirmwareSource", true)[0];
+                Check(source.SelectedIndex == 0 && source.Items.Count == 1 &&
+                    ((Control)dialog.AcceptButton).Enabled, "Bundled source ready without local files");
+                source.SelectedIndex = -1;
+                Check(!((Control)dialog.AcceptButton).Enabled, "No silent fallback from invalid selection");
+                source.SelectedIndex = 0;
+                dialog.AcceptButton.PerformClick();
+                Check(dialog.DialogResult == DialogResult.OK && _inspection.IsPureRoiDescriptors &&
+                    _inspection.HasUltraFastScanoutV6 && !_flash.Enabled, "Generate from the built-in source offline");
                 dialog.Close();
             }
         }
@@ -305,8 +313,18 @@ namespace MS2133Studio
             LoadFirmware(sample, samplePath);
             string before = _inspection.FullSha256;
             using (var dialog = ModeDialog())
-                Check(((Control)dialog.AcceptButton).Enabled, "Compatible local source enables generation");
-            StageMode(sample, samplePath, false, "", false);
+            {
+                dialog.Show(this);
+                Application.DoEvents();
+                var source = (ModernComboBox)dialog.Controls.Find("FirmwareSource", true)[0];
+                Check(source.Items.Count == 2 && source.SelectedIndex == 0, "Compatible local source and built-in source");
+                source.SelectedIndex = 1;
+                ((SegmentBar)dialog.Controls.Find("OutputMode", true)[0]).SelectedIndex = 1;
+                dialog.AcceptButton.PerformClick();
+                Check(dialog.DialogResult == DialogResult.OK && _firmware.Length == sample.Length,
+                    "Use selected local image including its tail");
+                dialog.Close();
+            }
             bool protectedInput = false;
             try { CheckFirmwareDestination(samplePath.ToUpperInvariant()); }
             catch (IOException) { protectedInput = true; }
@@ -318,17 +336,22 @@ namespace MS2133Studio
                 _firmware[_firmware.Length - 1] == 0xAB, "Preserve EDID and image tail");
             Check(before == Ms2133FirmwareEngine.Inspect(sample).FullSha256 && _firmware != sample, "Never mutate supplied bytes");
             Check(!_flash.Enabled && _exportImage.Enabled && _details.Enabled, "Offline generation cannot flash");
+            var core = BundledFirmware.Load();
+            var info = Ms2133FirmwareEngine.Inspect(core);
+            Check(CanBuildFrom(info) && info.HasMjpg240Patch && info.VariantHex == "1A07170E" &&
+                info.FileLength == Ms2133FirmwareEngine.ContainerSize, "Bundled standard AutoCap firmware");
+            CheckFirmwareModes(core, BundledFirmware.Label, draft);
+            core[0] ^= 0xff;
+            Check(BundledFirmware.Load()[0] == 0x3c, "Each generation starts with a fresh embedded copy");
             string local = Environment.GetEnvironmentVariable("MS2133_TEST_FIRMWARE");
-            if (!string.IsNullOrWhiteSpace(local)) CheckLocalModes(local, draft);
+            if (!string.IsNullOrWhiteSpace(local)) CheckFirmwareModes(File.ReadAllBytes(local), local, draft);
             LoadFirmware(new byte[10], "short.bin");
             Check(!_saveUsb.Enabled && !_inject.Enabled && !_flash.Enabled && _strings.Items.Count == 0,
                 "Bad image clears patch and flash state");
         }
 
-        // Optional local integration check. Never upload the input or output.
-        private void CheckLocalModes(string path, byte[] draft)
+        private void CheckFirmwareModes(byte[] source, string path, byte[] draft)
         {
-            var source = File.ReadAllBytes(path);
             StageMode(source, path, true, "", false);
             var roi = _inspection.UvcFrames.FindAll(frame => frame.Width == frame.Height && frame.DefaultFps >= 239);
             Check(roi.Count == 5 && roi[0].Width == 640 && roi[4].Width == 256 && _inspection.HasLoopoutEdidLockPatch,

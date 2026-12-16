@@ -114,14 +114,15 @@ namespace MS2133Studio
                         {
                             mode.Show(window);
                             SaveScreenshot(mode, Path.Combine(output, "10-firmware-mode.png"));
+                            mode.AcceptButton.PerformClick();
+                            if (mode.DialogResult != DialogResult.OK)
+                                throw new InvalidOperationException("Bundled firmware generation failed in the packaged application.");
                             mode.Close();
                         }
                     }
                     SaveScreenshot(window, Path.Combine(output, names[i] + ".png"));
                     if (i == 5)
                     {
-                        var edid = EdidEngine.BuildEdid(new EdidBuildOptions { Manufacturer = "ACP", DisplayName = "AutoCap" });
-                        window.Call("LoadFirmware", SampleContainer.Create(edid, false), "示例数据-仅供演示.bin");
                         using (var dialog = (Form)window.Call("FirmwareDetails"))
                         {
                             dialog.Show(window);

@@ -20,7 +20,7 @@ namespace MS2133Studio
         {
             if (FlashBusy) throw new InvalidOperationException("请等待当前设备任务结束。");
             if (source == null || !CanBuildFrom(Ms2133FirmwareEngine.Inspect(source)))
-                throw new InvalidDataException("请先双读备份或选择支持自动补丁的普通版固件。");
+                throw new InvalidDataException("请选择内置固件或支持自动补丁的普通版文件。");
             string label = Path.GetFileName(path);
             if (includeEdid && _activeEdid == null)
                 throw new InvalidOperationException("请先在 EDID 编辑页生成或导入有效的 EDID。");
@@ -55,10 +55,16 @@ namespace MS2133Studio
         {
             var dialog = new StudioDialog("生成固件", 560, 464);
             // Keep this selection local so cancelling never replaces a staged image.
-            byte[] source = CanBuildFrom(_inspection) ? _firmware : null;
-            string path = source == null ? null : _firmwarePath;
-            var file = Hint(source == null ? "请选择普通版固件或双读备份文件" : Path.GetFileName(path));
+            var source = Combo("基础固件");
+            source.Name = "FirmwareSource";
+            source.Items.Add(BundledFirmware.Label);
+            if (CanBuildFrom(_inspection))
+                source.Items.Add("当前文件  ·  " + Path.GetFileName(_firmwarePath));
+            byte[] chosen = null;
+            string chosenPath = null;
+            int chosenIndex = source.Items.Count;
             var mode = new SegmentBar("输出模式", "电竞模式  ·  240 Hz 裁剪", "普通模式  ·  标准分辨率");
+            mode.Name = "OutputMode";
             var description = Hint("");
             mode.SelectedIndexChanged += delegate
             {
@@ -72,47 +78,54 @@ namespace MS2133Studio
             var include = new ModernCheckBox { Enabled = _activeEdid != null, Text = _activeEdid == null
                 ? "EDID 不可用，请先在 EDID 编辑页检查参数"
                 : "使用当前 EDID   ·   " + EdidEngine.Parse(_activeEdid).PreferredSummary };
-            const string ready = "生成后可检查、导出或单独确认写入。";
-            var message = Hint(source != null ? ready : _inspection == null
-                ? "没有基础固件？可返回「固件管理」先做双读备份。"
-                : "当前文件不支持生成，请选择兼容的普通版固件。");
+            var message = Hint("");
             var generate = ActionButton("生成并检查", delegate
             {
                 try
                 {
-                    StageMode(source, path, mode.SelectedIndex == 0, name.Text, include.Checked);
+                    if (source.SelectedIndex < 0) return;
+                    bool bundled = source.SelectedIndex == 0;
+                    bool local = source.SelectedIndex == chosenIndex;
+                    byte[] bytes = bundled ? BundledFirmware.Load() : local ? chosen : _firmware;
+                    string path = bundled ? BundledFirmware.Label : local ? chosenPath : _firmwarePath;
+                    StageMode(bytes, path, mode.SelectedIndex == 0, name.Text, include.Checked);
                     dialog.DialogResult = DialogResult.OK;
                 }
                 catch (Exception ex) { message.ForeColor = Theme.Danger; message.Text = ex.Message; }
             }, ButtonVariant.Primary);
-            generate.Enabled = source != null;
+            source.SelectedIndexChanged += delegate
+            {
+                generate.Enabled = source.SelectedIndex >= 0;
+                message.ForeColor = Theme.TextMuted;
+                message.Text = "仅生成预览，不会写入设备。刷写前请确认板卡兼容并备份。";
+            };
+            source.SelectedIndex = 0;
             var choose = ActionButton("选择文件", delegate
             {
                 using (var open = new OpenFileDialog { Filter = FirmwareFilter })
                 {
                     if (open.ShowDialog(dialog) != DialogResult.OK) return;
-                    generate.Enabled = false;
-                    source = null;
-                    path = open.FileName;
-                    file.Text = Path.GetFileName(path);
+                    // Never fall back to the built-in image after rejecting a local file.
+                    source.SelectedIndex = -1;
                     try
                     {
-                        var bytes = File.ReadAllBytes(path);
+                        var bytes = File.ReadAllBytes(open.FileName);
                         var report = Ms2133FirmwareEngine.Inspect(bytes);
                         if (!CanBuildFrom(report))
                             throw new InvalidDataException(report.IsValidContainer
                                 ? "无法从该镜像生成，请选择支持自动补丁的普通版固件。"
                                 : report.ValidationSummary);
-                        source = bytes;
-                        generate.Enabled = true;
-                        message.ForeColor = Theme.TextMuted;
-                        message.Text = ready;
+                        chosen = bytes;
+                        chosenPath = open.FileName;
+                        if (source.Items.Count > chosenIndex) source.Items.RemoveAt(chosenIndex);
+                        source.Items.Add("本地文件  ·  " + Path.GetFileName(chosenPath));
+                        source.SelectedIndex = chosenIndex;
                     }
                     catch (Exception ex) { message.ForeColor = Theme.Danger; message.Text = ex.Message; }
                 }
             }, glyph: ActionGlyph.Folder);
             var body = Card(Rows(10, new[] { 58, 58, 44, 58, 28, -1, 38 },
-                Field("基础固件", Columns(8, new[] { -1, 104 }, file, choose)),
+                Field("基础固件", Columns(8, new[] { -1, 104 }, source, choose)),
                 Field("输出模式", mode), description, Field("USB 设备名称  ·  最多 15 个 ASCII 字符", name),
                 include, message, Columns(10, new[] { -1, 86, 120 }, null, ActionButton("取消", dialog.Close), generate)));
             body.Dock = DockStyle.Fill;

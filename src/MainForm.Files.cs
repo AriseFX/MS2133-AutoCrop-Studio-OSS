@@ -350,7 +350,7 @@ namespace MS2133Studio
             _exportImage = ActionButton("导出固件", delegate { TryFileAction(ExportImage); }, glyph: ActionGlyph.Download);
             _validity = new StatusPill();
             _validity.SetBadge("未加载", Theme.TextMuted);
-            _firmwareName = Hint("请先双读备份，或打开本地 .bin 或 .rom 固件。");
+            _firmwareName = Hint("点击「生成固件」使用内置固件，也可打开本地文件。");
             _firmwareReport = Output();
             _firmwareReport.Font = Theme.FontCode;
             _exportReport = ActionButton("导出报告", delegate { ExportText(_firmwareReport.Text, "firmware"); });
