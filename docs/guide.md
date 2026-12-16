@@ -91,5 +91,4 @@ python tools/patch_ms2133_roi.py backups/my-ms2133-stock.bin ms2133-esports.bin 
 
 ## 参考项目
 
-* [cryomachine/ms2133-webhid-flasher](https://github.com/cryomachine/ms2133-webhid-flasher)，用于参考 MS2133 WebHID 刷写协议、Windows 报告处理、容器校验和 U3/SPI 恢复流程。
 * [steve-m/ms213x_flash](https://github.com/steve-m/ms213x_flash) / [steve-m/ms2130_patcher](https://github.com/steve-m/ms2130_patcher)，宏晶微 MS213x 跨平台刷写与画质补丁先例。

@@ -27,7 +27,6 @@
    * 在 `OCapIII_20261125Fix.bin` 中，尽管文件名标注了“音频高清化”，但静态解码 USB 2.0（`0x02414`）与 USB 3.0（`0x0280C`）配置描述符，其 UAC 1.0 均写死为 `48 kHz / 16-bit / 2ch`（`EP 0x82 maxPkt=192 B`），且启动拷贝代码（`0x1AB0`–`0x1AF2`）未做运行时改写。
    * 这说明文件名上的“音频优化”发生在 HDMI 输入 EDID（开放 24-bit/192 kHz LPCM 声明）或芯片内部音频接收/混音寄存器层，而非 USB UAC 输出层。在我们的管理套件里，应该**直接读取并真实展示当前设备的实际 UAC / UVC 描述符**，避免黑盒误解。
 
-3. **桌面工具与浏览器 WebHID 的工程取舍**
+3. **桌面工具的模块设计**
    * `BFC9000.exe` 采用 **Rust + egui/eframe + Windows Media Foundation + `hidapi`**，桌面单文件体验好，支持本地预览和复杂流程；
-   * `ms2133-webhid-flasher` 采用 **TypeScript + React + WebHID + WebRTC UVC**，在 Chrome/Edge 下天然跨平台（Windows / macOS），零安装即可完成 HID 探测、EDID/Flash 读写和端到端延迟测试。
    * 我们的 `MS2133-AutoCrop-Studio` 可以把核心协议层（HID 命令、容器校验、Patcher 引擎）抽象成独立模块，优先支持 Python CLI（方便寄存器逆向与 Patcher 迭代）+ WebHID / 桌面 UI。

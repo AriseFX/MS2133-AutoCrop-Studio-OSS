@@ -9,7 +9,7 @@ Supports:
   - Windows (zero external dependencies via native Win32 setupapi/hid/kernel32 ctypes)
   - macOS / Linux (via `pip install hidapi`, module `hid`)
 
-Protocol verified against MS2133 stock / U3-ROM / ROI_V0.10 firmware & ms2133-webhid-flasher.
+Protocol verified against MS2133 stock / U3-ROM / ROI_V0.10 firmware.
 """
 
 from __future__ import annotations

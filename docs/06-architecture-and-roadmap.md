@@ -43,7 +43,7 @@ MS2133-AutoCrop-Studio
 * [x] 完成 MS2133 vs MS2131S 芯片选型分析
 * [x] 摸清 `0x18034` 容器格式、双 16 位校验和公式、Bank 0/1/2 Code Cave 与 Image 2 结构
 * [x] 提取公版 UVC/UAC/EDID 描述符与全部 21 条原厂 HID 命令
-* [x] 结合 `ms2133-webhid-flasher` 与 `ROI_V0.10` 明确硬件裁剪（`0xF610..0xF64E` / `0xFC8E` / `0xFE00..0xFE27`）Patcher 蓝图
+* [x] 根据 `ROI_V0.10` 的分析结果明确硬件裁剪（`0xF610..0xF64E` / `0xFC8E` / `0xFE00..0xFE27`）Patcher 蓝图
 * [x] 编写只读固件静态检查脚本 `tools/inspect_ms2133_bin.py`
 
 ### Phase 1 — 实卡免刷机寄存器探测（下一步优先）
